@@ -33,8 +33,7 @@ from langgraph.types import interrupt
 
 from ..state import TicketState, UserContext, actor_of
 from ..tools import ticket_tools
-from .action_spec import fields_of, label_of, summary_of
-from .plan_action import GATE_BY_RISK, RISK_BY_OP, compute_risk
+from .action_spec import GATE_BY_RISK, RISK_BY_OP, compute_risk, fields_of, label_of, summary_of
 
 logger = logging.getLogger(__name__)
 

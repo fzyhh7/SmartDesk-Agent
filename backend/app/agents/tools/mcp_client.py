@@ -40,7 +40,7 @@ SERVERS: dict[str, dict[str, Any]] = {
 }
 
 # 工具中文名（CLI 的 tools 子命令与前端展示共用）。
-# 注意：风险等级不在这里——唯一真相在 nodes/plan_action.py 的 RISK_BY_OP / compute_risk，
+# 注意：风险等级不在这里——唯一真相在 nodes/action_spec.py 的 RISK_BY_OP / compute_risk，
 # 因为风险会随参数升级（close_ticket(notify_reporter=True) 才是不可逆），静态表记不住。
 TOOL_CATALOG = {
     "query_ticket": {"label": "查工单"},
@@ -231,9 +231,9 @@ def call_tool(server: str, name: str, args: dict[str, Any] | None = None) -> dic
 def tool_catalog() -> list[dict[str, Any]]:
     """列出两个 server 上的工具（名/中文名/读写/风险）。
 
-    风险从 `nodes/plan_action.py` 的 RISK_BY_OP 取，全项目只保留这一份风险表。
+    风险从 `nodes/action_spec.py` 的 RISK_BY_OP 取，全项目只保留这一份风险表。
     """
-    from ..nodes.plan_action import RISK_BY_OP  # 延迟导入，避免 tools ↔ nodes 循环依赖
+    from ..nodes.action_spec import RISK_BY_OP  # 延迟导入：tools 层不依赖 nodes 的加载顺序
 
     items: list[dict[str, Any]] = []
     for name, meta in TOOL_CATALOG.items():

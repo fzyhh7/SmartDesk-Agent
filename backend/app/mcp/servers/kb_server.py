@@ -8,7 +8,7 @@
 鉴权（零信任原则）：同样要求传入 `actor` 身份票据，租户从 actor 取；发布知识只有 kb_owner 能做，
 即使 Agent 的审批节点被绕过，工具层也会拦截拒绝。
 
-工具清单（7 个里的 2 个）：
+工具清单（本 server 共 3 个：2 个业务 + 1 个 health 自检）：
 - search_kb(actor, query, top_k)                        读
 - publish_kb_article(actor, title, content, ...)        写，不可逆/全员可见 → 审批门
 

@@ -40,13 +40,22 @@ from backend.app.agents.nodes.action_spec import (
         ("close_ticket", {}, "write_reversible", "write_reversible"),
         # close_ticket + 通知提单人 = 消息发出去撤不回 → 不可逆
         ("close_ticket", {"notify_reporter": True}, "write_reversible", "write_irreversible"),
-        # 发布知识文章：发布后全员可见 → 不可逆
+        # 发布知识文章：发布后全员可见 → 不可逆（这一档由 RISK_BY_OP 直接给出，不靠参数升级）
         ("publish_kb_article", {}, "write_irreversible", "write_irreversible"),
-        ("publish_kb_article", {}, "read", "write_irreversible"),
     ],
 )
 def test_compute_risk_upgrades_by_args(op, args, base, expected):
     assert compute_risk(op, args, base) == expected
+
+
+@pytest.mark.parametrize("op", [k for k, v in RISK_BY_OP.items() if v == "write_irreversible"])
+def test_irreversible_ops_in_table_stay_irreversible(op):
+    """表里已经标成不可逆的 op，compute_risk 不得把它降级。
+
+    这条替代了旧的「base 故意传 read 看硬编码分支能不能兜回来」用例——那种入参在生产里
+    不存在（两个调用点都从 RISK_BY_OP 取 base），测的是一段死逻辑。
+    """
+    assert compute_risk(op, {}, RISK_BY_OP[op]) == "write_irreversible"
 
 
 def test_close_ticket_without_notify_stays_reversible_but_with_notify_upgrades():

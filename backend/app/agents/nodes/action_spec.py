@@ -37,13 +37,15 @@ RISK_BY_OP: dict[str, str] = {
 def compute_risk(op: str, args: dict[str, Any], base: str) -> str:
     """风险不只由"调哪个工具"决定，还要看"带什么参数"（本项目拓展）。
 
+    只处理**表里记不住的**那一种升级：同一个 op，换个参数就换了危险程度。
     - close_ticket 默认可撤销（能重开）；一旦 notify_reporter=True 就会对外发消息，
       撤不回来 → 升级为 write_irreversible，必须走审批。
-    - publish_kb_article 发布出去全员可见 → 审批。
+    - publish_kb_article 这类"天生不可逆"的，写在 RISK_BY_OP 里就够了，不要在这里再判一次
+      （两处判断 = 两处会漂移的真相）。
+
+    `base` 由调用方从 RISK_BY_OP 取（plan_action / human_gate 都这么调），本函数只做"要不要升"。
     """
     if op == "close_ticket" and bool(args.get("notify_reporter")):
-        return "write_irreversible"
-    if op == "publish_kb_article":
         return "write_irreversible"
     return base
 

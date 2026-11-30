@@ -10,7 +10,7 @@
 - employee 只能读/改/关**自己提的单**；approver 能处理本租户所有单；跨租户一律拒
 - 建单去重也在服务端做：同租户同提单人同标题的未关闭单，直接返回原单（deduplicated）
 
-工具清单（10 个工具里的 8 个）：
+工具清单（本 server 共 7 个：3 读 + 4 写）：
 - query_ticket(actor, ticket_no)                          读
 - list_tickets(actor, status, limit)                      读
 - create_ticket(actor, title, description, ...)           写，可撤销 → 确认门
