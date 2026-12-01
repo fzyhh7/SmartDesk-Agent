@@ -1,6 +1,6 @@
 """工单工具（工单 server 的语义封装）。
 
-节点里只认这些函数名；真正的实现在 `backend/app/mcp/servers/ticket_server.py` 的 8 个 @mcp.tool。
+节点里只认这些函数名；真正的实现在 `backend/app/mcp/servers/ticket_server.py` 的 7 个 @mcp.tool。
 这里不做业务判断，只做「塞身份票据 actor + 参数整理 + 调用 + 返回 dict」。
 `actor` 必须由节点从 Runtime Context 构造，**不许从模型输出里取**（否则等于没鉴权）。
 """

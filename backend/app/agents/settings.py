@@ -22,6 +22,15 @@ def _env(key: str, default: str = "") -> str:
     return (os.getenv(key) or default).strip()
 
 
+def _env_first(*keys: str, default: str = "") -> str:
+    """按优先级依次读取环境变量（用于兼容新旧配置名，都不存在时退回 default）。"""
+    for key in keys:
+        value = (os.getenv(key) or "").strip()
+        if value:
+            return value
+    return default.strip()
+
+
 # 可选：从仓库根 .env / backend/.env 读取（装了 python-dotenv 才生效，不装也能跑）
 try:  # pragma: no cover - 只在存在 .env 时生效
     from dotenv import load_dotenv
@@ -38,7 +47,7 @@ class Settings:
     # ---------- LLM ----------
     api_key: str = _env("DEEPSEEK_API_KEY")
     base_url: str = _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-    model: str = _env("AGENT_TRANSPORT_MODEL", "deepseek-chat")
+    model: str = _env_first("AGENT_MODEL", "AGENT_TRANSPORT_MODEL", default="deepseek-chat")
     temperature: float = float(_env("AGENT_TEMPERATURE", "0") or 0)
 
     # ---------- 状态库（checkpoint）----------
@@ -61,7 +70,9 @@ class Settings:
     embedding_base_url: str = _env(
         "EMBEDDING_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
     )
-    embedding_model: str = _env("EMBEDDING_TRANSPORT_MODEL", "text-embedding-v4")
+    embedding_model: str = _env_first(
+        "EMBEDDING_MODEL", "EMBEDDING_TRANSPORT_MODEL", default="text-embedding-v4"
+    )
     embedding_dim: int = int(_env("EMBEDDING_DIM", "1024") or 1024)
     # DashScope 兼容端点单次 embedding 最多 10 条，LangChain 按这个值分批
     embedding_batch_size: int = int(_env("EMBEDDING_BATCH_SIZE", "10") or 10)

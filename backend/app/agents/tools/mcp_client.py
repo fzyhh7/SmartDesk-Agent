@@ -58,7 +58,9 @@ _KB_TOOLS = {"search_kb", "publish_kb_article"}
 # 治理类工具（审批留痕/查询）：不进 plan_action 的 op 枚举，风险由服务端判，不参与业务风险分级
 _GOVERNANCE_TOOLS = {"save_approval", "list_approvals"}
 
-_TRANSPORT_MODE: str | None = os.environ.get("MCP_TRANSPORT", "").strip() or None  # None=自动
+_TRANSPORT_MODE: str | None = (
+    os.environ.get("MCP_TRANSPORT") or os.environ.get("TICKET_MCP_TRANSPORT") or ""
+).strip() or None  # None=自动
 _CLIENT: MultiServerMCPClient | None = None
 
 # 工单库路径：默认 .data/tickets.sqlite，允许用 TICKET_DB_PATH 覆盖（脚本/演示用副本库时靠它）。

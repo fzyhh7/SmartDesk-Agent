@@ -11,31 +11,31 @@ name: smartdesk
 
 services:
   postgres:
-    image: ${PG_IMAGE}
+    image: ${PG_IMAGE:-postgres:16-alpine}
     container_name: smartdesk-pg
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${PG_USER}
-      POSTGRES_PASSWORD: ${PG_PASSWORD}
-      POSTGRES_DB: ${PG_DB}
+      POSTGRES_USER: ${PG_USER:-smartdesk}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-smartdesk}
+      POSTGRES_DB: ${PG_DB:-smartdesk}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
       # 关键：bind mount 目录里可能有 .gitkeep 等隐藏文件，initdb 要求数据目录为空，
       # 所以把 PGDATA 指到挂载点下的子目录（官方推荐做法）
       PGDATA: /var/lib/postgresql/data/pgdata
       TZ: Asia/Shanghai
     ports:
-      - "${PG_PORT}:5432"
+      - "${PG_PORT:-5432}:5432"
     volumes:
       - ./data/pg:/var/lib/postgresql/data
       - ./init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PG_USER} -d ${PG_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-smartdesk} -d ${PG_DB:-smartdesk}"]
       interval: 5s
       timeout: 3s
       retries: 20
 
   etcd:
-    image: ${ETCD_IMAGE}
+    image: ${ETCD_IMAGE:-quay.io/coreos/etcd:v3.5.18}
     container_name: smartdesk-etcd
     restart: unless-stopped
     environment:
@@ -53,7 +53,7 @@ services:
       retries: 3
 
   milvus:
-    image: ${MILVUS_IMAGE}
+    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.5.12}
     container_name: smartdesk-milvus
     restart: unless-stopped
     command: ["milvus", "run", "standalone"]
@@ -66,8 +66,8 @@ services:
       LOCALSTORAGE_PATH: /var/lib/milvus/data
       TZ: Asia/Shanghai
     ports:
-      - "${MILVUS_PORT}:19530"
-      - "${MILVUS_HTTP_PORT}:9091"
+      - "${MILVUS_PORT:-19530}:19530"
+      - "${MILVUS_HTTP_PORT:-9091}:9091"
     volumes:
       - ./data/milvus:/var/lib/milvus
     depends_on:
@@ -80,13 +80,13 @@ services:
       retries: 5
 
   attu:
-    image: ${ATTU_IMAGE}
+    image: ${ATTU_IMAGE:-zilliz/attu:v2.5}
     container_name: smartdesk-attu
     restart: unless-stopped
     environment:
       MILVUS_URL: milvus:19530
     ports:
-      - "${ATTU_PORT}:3000"
+      - "${ATTU_PORT:-3000}:3000"
     depends_on:
       - milvus
 

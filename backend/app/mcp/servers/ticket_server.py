@@ -110,11 +110,20 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+_INITIALIZED_DBS: set[str] = set()
+
+
 def _init_db() -> None:
+    """按库路径惰性初始化建表与迁移（同进程同一库文件只跑一次 DDL/PRAGMA）。"""
+    path = _db_path()
+    key = str(path.resolve())
+    if key in _INITIALIZED_DBS and path.exists():
+        return
     with _connect() as conn:
         conn.executescript(DDL)
         _migrate(conn)
         conn.commit()
+    _INITIALIZED_DBS.add(key)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
