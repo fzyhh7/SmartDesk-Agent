@@ -63,6 +63,7 @@ def retrieve_policy(state: TicketState) -> list[dict[str, Any]]:
         return []
     evidence: list[dict[str, Any]] = []
     for index, hit in enumerate(hits, start=1):
+        full_content = hit.get("content") or ""
         evidence.append(
             {
                 "idx": index,
@@ -73,7 +74,9 @@ def retrieve_policy(state: TicketState) -> list[dict[str, Any]]:
                 "section": hit.get("h3") or hit.get("h2") or "",
                 "source_file": hit.get("source_file", ""),
                 "score": hit["score"],
-                "snippet": (hit.get("content") or "")[:180],
+                # 完整正文喂给回答模型（避免 400 字 chunk 被截断丢失后半条款）；snippet 留给前端/摘要展示
+                "content": full_content,
+                "snippet": full_content[:180],
                 "citation": f"[{index}] {hit.get('citation') or hit['title']}",
             }
         )

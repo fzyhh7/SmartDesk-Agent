@@ -7,7 +7,7 @@
 - **9 节点状态机 / 5 条条件边**：装配在 `graph.py`，分支判断在 `routing.py`（5 个纯函数）——单测直接断言"什么状态下一跳去哪"，不用起 langgraph
 - **3 级风险闸门**：风险由「动作 + 参数」共同决定——关单时勾了"通知提单人"，就从「可逆写」自动升到「不可逆写」；**发起 ≠ 批准**，恢复时按恢复人身份二次鉴权
 - **2 个 MCP server / 9 个业务工具**（另含 1 个 health 自检，服务端共注册 10 个）：工单库与知识库各一个 FastMCP server，**鉴权在 server 侧**（同租户 + 本人/特权），不靠前端藏按钮
-- **二级混合检索 + 消融验证**：Milvus 稠密 + 内置 BM25 → `RRFRanker(k=60)` 粗排 Top-10 → `gte-rerank-v2` 精排 Top-3；51 条标注集 Recall@1 **86.27%**（+3.92pp）、Recall@3 **98.04%**、MRR@3 **0.9150**，20 条端到端引用准确率 **100%**
+- **二级混合检索 + 消融验证**：Milvus 稠密 + 内置 BM25 → `RRFRanker(k=60)` 粗排 Top-10 → `gte-rerank-v2` 精排 Top-3；51 条标注集 Recall@1 **86.27%**（+3.92pp）、Recall@3 **98.04%**、MRR@3 **0.9150**（`eval_rag.py` 现已区分「证据召回命中率」与「引用落地准确率」）
 
 ![会话工作台：一次关单动作停在审批闸门](docs/screenshots/02-chat-approval.png)
 
@@ -105,7 +105,7 @@ backend/app/
   mcp/servers/      ticket_server.py / kb_server.py / guard.py（鉴权）
   api/              main.py routes.py streaming.py deps.py
 frontend/src/        styles/（设计 token）components/ views/ stores/ utils/
-tests/              103 个纯函数单测（风险表 / 鉴权矩阵 / 路由 / 执行前兜底），pytest 秒级跑完、不需要 key
+tests/              126 个纯函数单测（风险表 / 恢复鉴权 / 鉴权矩阵 / 路由 / 证据与引用校验），pytest 秒级跑完、不需要 key
 scripts/             run_graph（CLI）/ ingest_docs（入库）/ eval_rag（评测）/ trace_run / reset_demo（重置演示数据）
 deploy/              docker-compose.yml（Milvus / etcd / PostgreSQL / attu）
 docs/kb/             知识库源文档（7 份虚构制度）、PDF、解析产物、chunks
@@ -117,17 +117,18 @@ docs/screenshots/    界面截图
 
 ```bash
 uv pip install pytest ruff   # 只需要这两个（或 uv sync --group dev）
-python -m pytest             # 103 passed in 0.07s
+python -m pytest             # 126 passed in 0.16s
 python -m ruff check .       # 未使用导入 / 未使用变量 / 语法错误（CI 里同一个命令）
 ```
 
-被测的三块都是**纯函数**，所以不需要 Milvus、不需要 LLM、不需要 API Key，CI 里 1 秒跑完：
+被测的四块都是**纯函数**，所以不需要 Milvus、不需要 LLM、不需要 API Key，CI 里 1 秒跑完：
 
 | 测试文件 | 钉住什么 |
 |---|---|
-| `tests/test_action_spec.py` | 同一动作带不同参数风险会变（关单+通知 → 不可逆）、风险到闸门的映射、卡片字段可编辑性、执行前的不可逆审批兜底（**驳回也算没批准**） |
+| `tests/test_action_spec.py` | 同一动作带不同参数风险会变（关单+通知 → 不可逆）、风险到闸门的映射、卡片字段可编辑性、执行前的不可逆审批兜底（**驳回也算没批准**）、恢复前权限预检（无权恢复不消费 checkpoint） |
 | `tests/test_guard.py` | 3 角色 × 读/改/关的权限矩阵、跨租户一律拒绝、未知角色不得提权 |
 | `tests/test_routing.py` | 5 个路由：什么状态下一跳去哪（含"确认阶段改出不可逆参数要补一道审批"） |
+| `tests/test_eval_and_evidence.py` | RAG 完整正文透传（不被 180 字摘要截断）、引用编号 `[n]` 落地校验、环境变量兼容优先级 |
 
 **测试覆盖不到的地方**，靠评测兜：检索链路（`vector_store.py` 的粗排、`reranker.py` 的精排与降级）没有单测，它需要 Milvus + DashScope，由 `scripts/eval_rag.py --compare` 跑 51 条标注问句回归——改检索参数后跑这一条命令，看 `docs/eval/report.md` 的 Recall@1/3、MRR 有没有掉。
 
@@ -137,7 +138,7 @@ python -m ruff check .       # 未使用导入 / 未使用变量 / 语法错误�
 # 0) 环境：Python 3.12 + Node 20+ + Docker Desktop
 uv sync                                        # 或：python -m venv .venv && .venv/Scripts/pip install -e .
 
-# 1) 依赖服务（Milvus / PostgreSQL，deploy/.env 已配好默认端口与镜像）
+# 1) 依赖服务（Milvus / PostgreSQL，docker-compose.yml 已内置默认端口与镜像，可用 deploy/.env 覆盖）
 docker compose -f deploy/docker-compose.yml up -d
 docker compose -f deploy/docker-compose.yml ps      # 等 milvus healthy
 
@@ -183,7 +184,7 @@ cd frontend && npm install && npm run dev     # 浏览器开 http://localhost:51
 | Dense + BM25 + RRF (Top-3) | 82.35% | 96.08% | 0.8922 | 235 / 330 ms |
 | **+ `gte-rerank-v2` 精排 (Top-10 → Top-3)** | **86.27%** (+3.92pp) | **98.04%** (+1.96pp) | **0.9150** (+0.0228) | 382 / 486 ms |
 
-- **端到端回答（20 条真模型）**：引用准确率 **100%**、引用标记率 **100%**，平均耗时 3.37 s / P95 4.22 s（详见 [`docs/eval/report.md`](docs/eval/report.md)）。
+- **端到端回答（前 20 条真模型基线）**：证据召回命中率 **100%**、引用标记率 **100%**，平均耗时 3.37 s / P95 4.22 s（详见 [`docs/eval/report.md`](docs/eval/report.md)；最新 `eval_rag.py` 已进一步区分「证据召回命中率」与正文 `[n]` 编号的「引用落地准确率」，重跑即可刷新报告）。
 
 ## 演示数据说明
 

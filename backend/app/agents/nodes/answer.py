@@ -10,11 +10,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ..llm import get_chat_model
 from ..prompts.service_desk import ANSWER_SYSTEM_PROMPT
-from ..state import TicketState
+
+if TYPE_CHECKING:
+    from ..state import TicketState
 
 
 def _format_evidence(evidence: list[dict[str, Any]]) -> str:
@@ -25,7 +26,9 @@ def _format_evidence(evidence: list[dict[str, Any]]) -> str:
             part for part in (item.get("chapter", ""), item.get("section", "")) if part
         )
         heading = f"（{where}）" if where else ""
-        lines.append(f"[{item['idx']}] {item['title']}{heading}：{item.get('snippet', '')}")
+        # 优先传完整 chunk 正文；兼容老 checkpoint（仅有 snippet）时平滑回退
+        body = item.get("content") or item.get("snippet") or ""
+        lines.append(f"[{item['idx']}] {item['title']}{heading}：{body}")
     return "\n".join(lines)
 
 
@@ -72,6 +75,8 @@ def _llm_answer(state: TicketState) -> str:
         f"业务事实（只读查到的工单现状，不是制度，不要标引用）：\n{facts_block}\n\n"
         "请按系统提示要求作答。"
     )
+    from ..llm import get_chat_model
+
     message = get_chat_model().invoke(
         [
             {"role": "system", "content": ANSWER_SYSTEM_PROMPT},

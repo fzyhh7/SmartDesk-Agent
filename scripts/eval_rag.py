@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 import time
@@ -31,11 +32,46 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.app.agents import knowledge  # noqa: E402
-from backend.app.agents.settings import settings  # noqa: E402
-
 GOLDEN = ROOT_DIR / "docs" / "eval" / "golden_set.jsonl"
 REPORT = ROOT_DIR / "docs" / "eval" / "report.md"
+
+_CITATION_BRACKET_RE = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
+
+
+def extract_cited_indices(reply: str) -> list[int]:
+    """从回答正文里抽出模型实际标注的引用编号（去重保序），支持 `[1]` 和 `[1, 2]`。"""
+    indices: list[int] = []
+    seen: set[int] = set()
+    for group in _CITATION_BRACKET_RE.findall(reply or ""):
+        for part in re.split(r"[,，]", group):
+            num = int(part.strip())
+            if num > 0 and num not in seen:
+                seen.add(num)
+                indices.append(num)
+    return indices
+
+
+def is_citation_grounded(
+    reply: str,
+    evidence: list[dict[str, Any]],
+    case: dict[str, Any],
+) -> bool:
+    """校验引用落地：模型正文里点名标出的 `[n]` 编号中，至少有一条确实指向期望小节。
+
+    与「检索是否召回期望小节」分开统计：
+    如果期望小节排在 `[3]`，但模型正文只标了 `[1]`，检索命中为 True、引用落地为 False。
+    """
+    cited_indices = extract_cited_indices(reply)
+    if not cited_indices or not evidence:
+        return False
+    by_idx: dict[int, dict[str, Any]] = {}
+    for pos, item in enumerate(evidence, start=1):
+        idx = int(item.get("idx") or pos)
+        by_idx[idx] = item
+    return any(
+        idx in by_idx and _hit_matches(by_idx[idx], case)
+        for idx in cited_indices
+    )
 
 
 def load_cases() -> list[dict[str, Any]]:
@@ -81,6 +117,9 @@ def evaluate_retrieval(
     *,
     rerank: bool | None = None,
 ) -> dict[str, Any]:
+    from backend.app.agents import knowledge
+    from backend.app.agents.settings import settings
+
     use_rerank = settings.rerank_active if rerank is None else (rerank and bool(settings.rerank_api_key))
     # 预热一次：首次搜索要等 Milvus 载入内存 & HTTP 连接池建连，不能算进延迟统计
     knowledge.search(cases[0]["query"], k=top_k, tenant_id=cases[0]["tenant_id"], rerank=use_rerank)
@@ -161,14 +200,17 @@ def evaluate_answers(cases: list[dict[str, Any]], limit: int) -> dict[str, Any]:
         evidence = result.get("policy_evidence") or []
         cited = [_hit_label(item) for item in evidence]
         reply = result.get("reply") or ""
+        cited_indices = extract_cited_indices(reply)
         rows.append(
             {
                 "id": case["id"],
                 "query": case["query"],
                 "expected": f"{case['expected_source']} · {case['expected_section']}",
                 "cited": cited,
-                "citation_ok": any(_hit_matches(item, case) for item in evidence),
-                "has_citation_text": "[1]" in reply or "[2]" in reply or "[3]" in reply,
+                "cited_indices": cited_indices,
+                "retrieval_hit": any(_hit_matches(item, case) for item in evidence),
+                "citation_ok": is_citation_grounded(reply, evidence, case),
+                "has_citation_text": bool(cited_indices),
                 "keyword_in_reply": case["must_include"] in reply,
                 "outcome": result.get("outcome"),
                 "via": result.get("via"),
@@ -181,6 +223,7 @@ def evaluate_answers(cases: list[dict[str, Any]], limit: int) -> dict[str, Any]:
     summary = {
         "answer_cases": len(rows),
         "answer_errors": len(rows) - len(ok),
+        "retrieval_hit_rate": round(sum(r["retrieval_hit"] for r in ok) / total, 4),
         "citation_accuracy": round(sum(r["citation_ok"] for r in ok) / total, 4),
         "citation_mark_rate": round(sum(r["has_citation_text"] for r in ok) / total, 4),
         "keyword_in_reply_rate": round(sum(r["keyword_in_reply"] for r in ok) / total, 4),
@@ -195,6 +238,9 @@ def write_report(
     answers: dict[str, Any] | None,
     baseline: dict[str, Any] | None = None,
 ) -> None:
+    from backend.app.agents import knowledge
+    from backend.app.agents.settings import settings
+
     lines: list[str] = []
     rs = retrieval["summary"]
     lines.append("# 检索与引用评测报告\n")
@@ -272,7 +318,8 @@ def write_report(
         lines.append(f"## {sec_no}. 端到端回答（前 {an['answer_cases']} 条，真模型）\n")
         lines.append("| 指标 | 数值 | 含义 |")
         lines.append("|---|---|---|")
-        lines.append(f"| 引用准确率 | **{an['citation_accuracy']:.2%}** | 引用的资料里含期望小节 |")
+        lines.append(f"| 引用落地准确率 | **{an['citation_accuracy']:.2%}** | 正文实际标出的 `[n]` 编号指向期望小节 |")
+        lines.append(f"| 证据召回命中率 | {an['retrieval_hit_rate']:.2%} | 送入模型的 Top-K 证据里含期望小节 |")
         lines.append(f"| 引用标记率 | {an['citation_mark_rate']:.2%} | 回答正文带 `[1]` 这类标注 |")
         lines.append(f"| 关键词落进回答 | {an['keyword_in_reply_rate']:.2%} | 回答正文出现期望关键词 |")
         lines.append(f"| 端到端延迟 | 平均 {an['elapsed_s_avg']} s / P95 {an['elapsed_s_p95']} s | 分类 + 检索精排 + 生成 |")
