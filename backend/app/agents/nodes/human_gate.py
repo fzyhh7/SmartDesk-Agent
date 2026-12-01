@@ -11,7 +11,8 @@
 
 三条必须记住的语义：
 1. **发起 ≠ 批准**：任何员工都能发起不可逆动作（只进 pending 队列），能不能点通过只看
-   恢复那一刻的身份——没权限就继续挂起，绝不替别人点。
+   恢复那一刻的身份——API/CLI 会在 resume 前调用 `check_resume_permission` 拦截并保持线程挂起，
+   节点内部再保留一次二次鉴权作纵深防御兜底。
 2. **确认后要重算风险**：员工可能在确认卡上改出不可逆参数（关单时勾"顺便通知提单人"），
    那就不能直接执行，要补一道审批（风险表仍是唯一来源：RISK_BY_OP）。
 3. **恢复会重放节点**：interrupt 恢复时本节点从头再跑一遍，所以留痕必须幂等
@@ -33,7 +34,15 @@ from langgraph.types import interrupt
 
 from ..state import TicketState, UserContext, actor_of
 from ..tools import ticket_tools
-from .action_spec import GATE_BY_RISK, RISK_BY_OP, compute_risk, fields_of, label_of, summary_of
+from .action_spec import (
+    GATE_BY_RISK,
+    RISK_BY_OP,
+    compute_risk,
+    fields_of,
+    label_of,
+    resolve_approver,
+    summary_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +50,6 @@ VALID_DECISIONS = ("approve", "edit", "reject")
 
 # 闸门结果 → 审批表状态（approved / edited / rejected）
 DECISION_STATUS = {"approve": "approved", "edit": "edited", "reject": "rejected"}
-
-# 谁能批：审批权来自 Context.roles（不是模型说了算）
-APPROVER_ROLES: dict[str, tuple[tuple[str, ...], str]] = {
-    "publish_kb_article": (("kb_owner",), "知识库 owner "),
-    "close_ticket": (("approver",), "主管"),
-}
-DEFAULT_APPROVER = (("approver", "kb_owner"), "有权限的同事 ")
 
 
 # --------------------------------------------------------------------------- #
@@ -181,6 +183,7 @@ def confirm_action(state: TicketState, runtime: Runtime[UserContext]) -> dict[st
 
     payload = {
         "type": "confirm",
+        "requested_by": requested_by,
         "title": summary_of(action),
         "fields": fields_of(action),
         "citations": _citations(state),
@@ -230,12 +233,6 @@ def confirm_action(state: TicketState, runtime: Runtime[UserContext]) -> dict[st
 # --------------------------------------------------------------------------- #
 # 四、审批门：不可逆 / 全员可见动作，有权限的人点头
 # --------------------------------------------------------------------------- #
-def resolve_approver(op: str, roles: tuple[str, ...]) -> tuple[bool, list[str], str]:
-    allowed_roles, label = APPROVER_ROLES.get(op, DEFAULT_APPROVER)
-    ok = any(role in allowed_roles for role in roles)
-    return ok, list(allowed_roles), label
-
-
 def approve_action(state: TicketState, runtime: Runtime[UserContext]) -> dict[str, Any]:
     """审批闸门：发起人一律进 pending 队列；恢复时按恢复人的身份决定能不能点。"""
     context = runtime.context

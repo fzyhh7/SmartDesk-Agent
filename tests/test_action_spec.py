@@ -12,10 +12,12 @@ from backend.app.agents.nodes.action_spec import (
     EDITABLE_BLOCK,
     GATE_BY_RISK,
     RISK_BY_OP,
+    check_resume_permission,
     compute_risk,
     fields_of,
     is_unapproved_irreversible,
     label_of,
+    resolve_approver,
     server_of,
     summary_of,
 )
@@ -212,3 +214,65 @@ def test_fields_of_keeps_arg_order():
 )
 def test_is_unapproved_irreversible(state, expected):
     assert is_unapproved_irreversible(state) is expected
+
+
+# --------------------------------------------------------------------------- #
+# resolve_approver / check_resume_permission：恢复前前置拦截（不推进 checkpoint）
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("op", "roles", "expected_ok"),
+    [
+        ("close_ticket", ("employee",), False),
+        ("close_ticket", ("kb_owner",), False),
+        ("close_ticket", ("approver",), True),
+        ("close_ticket", ("employee", "approver"), True),
+        ("publish_kb_article", ("employee",), False),
+        ("publish_kb_article", ("approver",), False),
+        ("publish_kb_article", ("kb_owner",), True),
+        ("unknown_op", ("approver",), True),
+        ("unknown_op", ("kb_owner",), True),
+        ("unknown_op", ("employee",), False),
+    ],
+)
+def test_resolve_approver(op, roles, expected_ok):
+    ok, _, _ = resolve_approver(op, roles)
+    assert ok is expected_ok
+
+
+def test_check_resume_permission_confirm_requires_requester():
+    payload = {"type": "confirm", "requested_by": "u-1001"}
+    state = {"user_id": "u-1001", "action": {"op": "create_ticket"}}
+
+    assert check_resume_permission(payload, state, user_id="u-1001", roles=("employee",)) is None
+    denied_other = check_resume_permission(payload, state, user_id="u-2002", roles=("employee",))
+    assert denied_other is not None and "保持挂起" in denied_other
+    # 确认门只认提单人本人，主管也不能替员工确认
+    denied_approver = check_resume_permission(payload, state, user_id="u-9001", roles=("approver",))
+    assert denied_approver is not None
+
+
+def test_check_resume_permission_confirm_falls_back_to_state_user_id():
+    """老 checkpoint 的 confirm payload 里没有 requested_by 时，回退读 state.user_id。"""
+    payload = {"type": "confirm"}
+    state = {"user_id": "u-1001"}
+    assert check_resume_permission(payload, state, user_id="u-1001", roles=("employee",)) is None
+    assert check_resume_permission(payload, state, user_id="u-2002", roles=("employee",)) is not None
+
+
+def test_check_resume_permission_approve_checks_role():
+    close_state = {"user_id": "u-1001", "action": {"op": "close_ticket"}}
+    payload = {"type": "approve", "requested_by": "u-1001"}
+
+    denied_emp = check_resume_permission(payload, close_state, user_id="u-1001", roles=("employee",))
+    assert denied_emp is not None and "主管" in denied_emp
+    assert check_resume_permission(payload, close_state, user_id="u-9001", roles=("approver",)) is None
+
+    kb_state = {"user_id": "u-1001", "action": {"op": "publish_kb_article"}}
+    assert check_resume_permission(payload, kb_state, user_id="u-9001", roles=("approver",)) is not None
+    assert check_resume_permission(payload, kb_state, user_id="u-3001", roles=("kb_owner",)) is None
+
+
+def test_check_resume_permission_allows_clarify():
+    assert check_resume_permission({"type": "clarify"}, {"user_id": "u-1001"}, user_id="u-1001", roles=("employee",)) is None

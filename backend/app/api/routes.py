@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 
 from ..agents.graph import get_graph
-from ..agents.nodes.action_spec import fields_of, label_of, summary_of
+from ..agents.nodes.action_spec import check_resume_permission, fields_of, label_of, summary_of
 from ..agents.state import UserContext, initial_state
 from ..agents.tools import ticket_tools
 from .deps import actor_of_context, get_context
@@ -104,6 +104,17 @@ def resume_run(
         raise HTTPException(status_code=403, detail="thread 不属于这个租户")
     if not snapshot.interrupts:
         raise HTTPException(status_code=409, detail="这个会话没有停在闸门上，不需要 resume")
+
+    # 恢复前权限预检：无权调用直接返回 403 且不推进 checkpoint，确保挂起线程保持完好
+    pending = getattr(snapshot.interrupts[0], "value", None)
+    denied = check_resume_permission(
+        pending,
+        dict(snapshot.values or {}),
+        user_id=context.user_id,
+        roles=context.roles,
+    )
+    if denied:
+        raise HTTPException(status_code=403, detail=denied)
 
     events = iter_sse(
         graph,

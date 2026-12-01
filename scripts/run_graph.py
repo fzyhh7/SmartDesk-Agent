@@ -143,6 +143,33 @@ def _parse_pairs(raw: str | None) -> dict[str, Any]:
 
 
 def cmd_resume(args) -> None:
+    from backend.app.agents.nodes.action_spec import check_resume_permission
+
+    graph = get_graph()
+    snapshot = graph.get_state(_config(args))
+    if not snapshot.values:
+        print(f"[错误] 没有这个会话：{args.thread}")
+        return
+    stored_tenant = snapshot.values.get("tenant_id")
+    if stored_tenant and stored_tenant != args.tenant:
+        print("[拒绝] thread 不属于这个租户，会话保持原样。")
+        return
+    if not snapshot.interrupts:
+        print("[提示] 这个会话没有停在闸门上，不需要 resume。")
+        return
+
+    context = _context(args)
+    pending = getattr(snapshot.interrupts[0], "value", None)
+    denied = check_resume_permission(
+        pending,
+        dict(snapshot.values or {}),
+        user_id=context.user_id,
+        roles=context.roles,
+    )
+    if denied:
+        print(f"[拒绝] {denied}")
+        return
+
     payload: dict[str, Any]
     if args.answer:
         payload = {"answers": _parse_pairs(args.answer)}

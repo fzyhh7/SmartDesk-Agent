@@ -61,6 +61,62 @@ GATE_BY_RISK: dict[str, str] = {
 # 审批结论里哪些算"批准"（edited = 审批人改了参数后放行，同样是批准）
 APPROVED_DECISIONS = {"approved", "edited"}
 
+# 谁能批：审批权来自 Context.roles（不是模型说了算），纯表放这里方便 API/CLI 恢复前预检与单测
+APPROVER_ROLES: dict[str, tuple[tuple[str, ...], str]] = {
+    "publish_kb_article": (("kb_owner",), "知识库 owner"),
+    "close_ticket": (("approver",), "主管"),
+}
+DEFAULT_APPROVER: tuple[tuple[str, ...], str] = (("approver", "kb_owner"), "有权限的同事")
+
+
+def resolve_approver(op: str, roles: tuple[str, ...]) -> tuple[bool, list[str], str]:
+    """按动作类型与调用方角色，判定是否具备审批资格。"""
+    allowed_roles, label = APPROVER_ROLES.get(op, DEFAULT_APPROVER)
+    ok = any(role in allowed_roles for role in roles)
+    return ok, list(allowed_roles), label
+
+
+def check_resume_permission(
+    interrupt_payload: Mapping[str, Any] | None,
+    state_values: Mapping[str, Any] | None,
+    *,
+    user_id: str,
+    roles: tuple[str, ...] | list[str],
+) -> str | None:
+    """恢复前权限预检：无权操作返回拒绝原因，放行返回 None。
+
+    为什么必须在 `Command(resume=...)` 之前拦截，而不能在节点里 `while True: interrupt()` 循环：
+    LangGraph 恢复节点时会从头重放且使用**本次调用的 `runtime.context`**；如果节点里循环调用
+    多次 `interrupt()`，前一次无权用户的输入会被重放并误用后续审批人的身份执行。
+    前置拦截可在不推进 checkpoint 的情况下直接返回 403，确保挂起会话与 pending 待办保持完好。
+    """
+    payload = interrupt_payload or {}
+    values = state_values or {}
+    gate_type = str(payload.get("type") or "")
+    requester = str(payload.get("requested_by") or values.get("user_id") or "")
+
+    if gate_type == "confirm":
+        if requester and user_id != requester:
+            return (
+                f"这一步只等提单人本人（{requester}）确认，当前身份不能替他确认。"
+                "会话仍保持挂起，请让本人拿同一条 thread resume。"
+            )
+        return None
+
+    if gate_type == "approve":
+        op = str((values.get("action") or {}).get("op") or "")
+        role_tuple = tuple(str(r) for r in roles)
+        can_decide, _, approver_label = resolve_approver(op, role_tuple)
+        if not can_decide:
+            role_text = "、".join(role_tuple) or "无角色"
+            return (
+                f"这件事要{approver_label}审批，当前身份（{role_text}）不能点通过。"
+                f"发起人：{requester or '未知'}。会话仍保持挂起，请让有权限的同事拿同一条 thread resume。"
+            )
+        return None
+
+    return None
+
 
 def is_unapproved_irreversible(state: Mapping[str, Any]) -> bool:
     """最后一道闸门复核：不可逆动作没有「批准」凭证 → 不许执行。
